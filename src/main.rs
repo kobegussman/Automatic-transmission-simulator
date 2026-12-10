@@ -1,82 +1,83 @@
 mod inputs;
 mod transmission;
+use std::io::{ErrorKind, Read, Write};
+use std::time::Duration;
 
-use inputs::selector::{decode_selector, SelectorPosition};
-use transmission::drive_mode::DriveMode;
-use transmission::gear::Gear;
+use inputs::selector::SelectorPosition;
 use transmission::state::TransmissionState;
 
 fn main() {
-    println!("Hello, world!");
+    let port_name = "/dev/cu.usbmodem1101";
+    let mut port = serialport::new(port_name, 115200)
+        .timeout(Duration::from_millis(1000))
+        .open()
+        .expect("Failed to open Arduino serial port");
 
-    let current_mode = DriveMode::Automatic;
-    let current_gear = Gear :: Park;
-    let selector = SelectorPosition :: Park;
-    let test_selector = decode_selector(3);
-    match test_selector{
-        Some(selection) => {
-            println!("Valid selector: {:?}", selection);
-        
-        }
-        None => {
-            println!("ERROR: INVALID SELECTOR POSITION!");
-        }
-    }
-    println!("Current Mode: {:?}", current_mode);
-    println!("Current Gear: {:?}", current_gear);
-    println!("Driver Selection: {:?}", selector);
-    println!("Decoded Selector: {:?}", test_selector);
+    println!("Connected to Arduino Nano R4");
+
+    std::thread::sleep(Duration::from_secs(2));
+
+    port.clear(serialport::ClearBuffer::Input)
+        .expect("Failed to clear serial buffer");
+
     let mut transmission = TransmissionState::new();
-
     transmission.brake_pressed = true;
-    transmission.select_position(SelectorPosition::Drive);
 
-    transmission.speed_kmh = 15.0;
-    transmission.update_automatic_shift();
-    println!("15 km/h: {:?}", transmission.current_gear);
+    let mut response = String::new();
+    let mut buffer = [0u8; 128];
 
-    transmission.speed_kmh = 20.0;
-    transmission.update_automatic_shift();
-    println!("20 km/h: {:?}", transmission.current_gear);
+    println!("Transmission Controller Ready");
+    println!("Move the rotary selector...");
 
-    transmission.speed_kmh = 40.0;
-    transmission.update_automatic_shift();
-    println!("40 km/h: {:?}", transmission.current_gear);
+    loop {
+        match port.read(&mut buffer) {
+            Ok(bytes_read) => {
+                response.push_str(&String::from_utf8_lossy(&buffer[..bytes_read]));
 
-    transmission.speed_kmh = 60.0;
-    transmission.update_automatic_shift();
-    println!("60 km/h: {:?}", transmission.current_gear);
-    transmission.speed_kmh = 50.0;
-    transmission.update_automatic_shift();
-    println!("50 km/h: {:?}", transmission.current_gear);
+                while let Some(newline) = response.find('\n') {
+                    let command = response[..newline].trim().to_string();
+                    response.drain(..=newline);
 
-        transmission.speed_kmh = 30.0;
-    transmission.update_automatic_shift();
-    println!("30 km/h: {:?}", transmission.current_gear);
+                    let position = match command.as_str() {
+                        "GEAR:P" => Some(SelectorPosition::Park),
+                        "GEAR:R" => Some(SelectorPosition::Reverse),
+                        "GEAR:N" => Some(SelectorPosition::Neutral),
+                        "GEAR:D" => Some(SelectorPosition::Drive),
+                        "GEAR:1" => Some(SelectorPosition::ManualFirst),
+                        "GEAR:2" => Some(SelectorPosition::ManualSecond),
+                        "GEAR:3" => Some(SelectorPosition::ManualThird),
+                        "GEAR:4" => Some(SelectorPosition::ManualFourth),
+                        _ => None,
+                    };
 
-    transmission.speed_kmh = 10.0;
-    transmission.update_automatic_shift();
-    println!("10 km/h: {:?}", transmission.current_gear);
-    for input in 0..9 {
-        match decode_selector(input) {
-            Some (position) => {
-                transmission.select_position(position);
-                println!("Input {} accepted", input);
-            }      
-             None => {
-            println!("ERROR: Invalid selector input: {}", input);
+                    if let Some(position) = position {
+                        transmission.select_position(position);
+
+                        println!("Received: {}", command);
+                        println!("Current Gear: {:?}", transmission.current_gear);
+                        println!("Drive Mode: {:?}", transmission.drive_mode);
+
+                        writeln!(
+                            port,
+                            "STATE:{:?}:{:?}",
+                            transmission.current_gear, transmission.drive_mode
+                        )
+                        .expect("Failed to send transmission state to Arduino");
+
+                        println!("State sent to OLED");
+                        println!("----------------------------");
+                    }
+                }
+            }
+
+            Err(error) if error.kind() == ErrorKind::TimedOut => {
+                continue;
+            }
+
+            Err(error) => {
+                eprintln!("Serial error: {}", error);
+                break;
+            }
         }
-        }
-        println!("Current Gear: {:?} | Mode: {:?}",
-        transmission.current_gear, transmission.drive_mode);
-       
     }
-    transmission.speed_kmh = 30.0;
-    transmission.select_position(SelectorPosition::Reverse);
-    println!("Requested: {:?}", transmission.requested_position);
-    println!("Current Gear: {:?}", transmission.current_gear);
-
-    println!("Transmission Controller Initialized");
-    println!("Current Gear: {:?}", transmission.current_gear);
-    println!("Drive Mode: {:?}", transmission.drive_mode);
 }

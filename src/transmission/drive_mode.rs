@@ -1,5 +1,5 @@
 #[derive(Debug, PartialEq)]
-pub enum DriveMode{
+pub enum DriveMode {
     Automatic,
     Manual,
 }
